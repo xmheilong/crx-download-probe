@@ -30,7 +30,7 @@
   - 输出 `probe-out/probe-result.json`（原子替换写入）与 Markdown 摘要（写入 `$GITHUB_STEP_SUMMARY`）。
 - **触发与产出**：`.github/workflows/crx-stream-probe.yml` 仅 `workflow_dispatch`，`permissions: contents: read`，无 secret；结果 artifact 保留 14 天；默认不传 CRX 本体（`keep_bodies=false`）。
 - **本地验证**：`test_probe_crx_stream.py` 起本地 `ThreadingHTTPServer` 模拟 302、正常 body、重定向、截断、HTML 拦截页、500，覆盖解析、流式下载、probe 汇总与 CLI 端到端。
-- **工程形式**：独立目录 + 独立 git 库 + 独立私有 GitHub 仓库 `crx-download-probe`；契约 `shared/crx-download-probe/data_contract.md` 定义结果 schema。
+- **工程形式**：独立目录 + 独立 git 库 + 独立 GitHub 公开仓库 `crx-download-probe`；契约 `shared/crx-download-probe/data_contract.md` 定义结果 schema。
 
 ## 边界与红线
 

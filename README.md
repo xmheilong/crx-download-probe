@@ -41,6 +41,13 @@ crx-download-probe/
 - 若开启 `keep_bodies`：`probe-out/bodies/<chromeId>.crx`，一并上传 artifact。
 - Actions 运行时同步写入 `$GITHUB_STEP_SUMMARY` 的 Markdown 摘要表。
 
+## 实测结论（2026-12-19）
+
+- Run `50494132038`：篡改猴（1,718,930 bytes）流式下载成功：`61.3ms`、`26.73MB/s`、`Cr24` 正确、字节数一致；原 49.58MB 样本 `elcadehh...` 解析返回 204。
+- Run `50494252087`：17.06MB 样本成功（`291.4ms`、`55.83MB/s`）、13.59MB 成功（`270.2ms`、`47.98MB/s`）、0.70MB 成功；`elcadehh...` 仍为 204。
+- Run `50494340518`：`elcadehh...` 在 `prodversion=140.0.0.0` 下仍返回 204。
+- 结论：GitHub Actions Runner 直接流式下载 CRX 本体成立；详录见 `docs/plans/2026-12-19-crx-stream-probe-impl.md`。
+
 ## 怎么跑
 
 本地逻辑自检（不联网）：
