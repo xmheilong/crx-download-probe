@@ -35,6 +35,9 @@ DEFAULT_URL_TEMPLATES = [
     "https://chromewebstore.google.com/detail/{chrome_id}?hl=en&gl=US",
     "https://chrome.google.com/webstore/detail/{chrome_id}?hl=en&gl=US",
 ]
+DEFAULT_CATEGORY_URL_TEMPLATES = [
+    "https://chromewebstore.google.com/category/extensions/{category_path}?hl=en&gl=US",
+]
 DEFAULT_CHROME_IDS = [
     "dhdgffkkebhmkfjojejmpbldmpobfkfo",  # 篡改猴（Tampermonkey）
     "cjpalhdlnbpafiamejdnhcphjbkeiagm",  # uBlock Origin
@@ -215,6 +218,89 @@ def _first_match(text, patterns):
     return None
 
 
+def _iso_utc(ts):
+    try:
+        return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def extract_ds0(html_text):
+    """解析页面内联 AF_initDataCallback(ds:0) 的结构化数组；结构不符时返回 None。"""
+    m = re.search(r"AF_initDataCallback\(\{\s*key:\s*['\"]ds:0['\"]", html_text or "")
+    if not m:
+        return None
+    dm = re.search(r"data\s*:", html_text[m.end():])
+    if not dm:
+        return None
+    tail = html_text[m.end() + dm.end():].lstrip()
+    try:
+        data, _ = json.JSONDecoder().raw_decode(tail)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, list) or not data or not isinstance(data[0], list):
+        return None
+    row0 = data[0]
+
+    def at(seq, idx):
+        return seq[idx] if isinstance(seq, list) and len(seq) > idx else None
+
+    def num(x):
+        return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+    out = {
+        "id": at(row0, 0) if isinstance(at(row0, 0), str) else None,
+        "name": at(row0, 2) if isinstance(at(row0, 2), str) else None,
+        "ratingRaw": num(at(row0, 3)),
+        "ratingCount": num(at(row0, 4)),
+        "description": at(row0, 6) if isinstance(at(row0, 6), str) else None,
+        "website": at(row0, 7) if isinstance(at(row0, 7), str) else None,
+        "users": num(at(row0, 14)),
+        "version": None,
+        "updatedTimestamp": None,
+        "updatedIso": None,
+        "createdTimestamp": None,
+        "createdIso": None,
+        "size": None,
+        "languages": None,
+        "categoryPath": None,
+        "publisher": None,
+    }
+    rating = out["ratingRaw"]
+    if rating is not None:
+        out["ratingDisplay"] = round(float(rating), 1)
+    cat = at(row0, 11)
+    if isinstance(cat, list) and cat and isinstance(cat[0], str):
+        out["categoryPath"] = cat[0]
+    created = at(row0, 17)
+    if isinstance(created, list) and created and num(created[0]) is not None:
+        out["createdTimestamp"] = created[0]
+        out["createdIso"] = _iso_utc(created[0])
+    if len(data) > 13 and isinstance(data[13], str):
+        out["version"] = data[13]
+    if len(data) > 14 and isinstance(data[14], list) and data[14] and num(data[14][0]) is not None:
+        out["updatedTimestamp"] = data[14][0]
+        out["updatedIso"] = _iso_utc(data[14][0])
+    if len(data) > 15 and isinstance(data[15], str):
+        out["size"] = data[15]
+    if len(data) > 16 and isinstance(data[16], list):
+        out["languages"] = [x for x in data[16] if isinstance(x, str)]
+    publisher_row = data[10] if len(data) > 10 and isinstance(data[10], list) else None
+    if publisher_row and len(publisher_row) > 5 and isinstance(publisher_row[5], str):
+        out["publisher"] = publisher_row[5]
+    return out
+
+
+def extract_listing_ids(html_text):
+    """按出现顺序提取页面中形如 Chrome 扩展 ID 的 32 位 a-p 字符串（去重）。"""
+    seen, ordered = set(), []
+    for cid in re.findall(r"\b[a-p]{32}\b", html_text or ""):
+        if cid not in seen:
+            seen.add(cid)
+            ordered.append(cid)
+    return ordered
+
+
 def extract_fields(html_text):
     """从详情页 HTML 做多路候选提取，返回结构化摘要（不保证字段语义正确，只如实记录）。"""
     raw = html_text or ""
@@ -293,7 +379,7 @@ def extract_fields(html_text):
             "snippet": _norm(visible[max(0, rating_visible.start() - 40): rating_visible.end() + 40])[:SNIPPET_WIDTH],
         })
 
-    rank_ev = _snippets_from(raw, r"\b(?:rank|ranking|rankings)\b|排行|排名", limit=SNIPPET_LIMIT)
+    rank_ev = _snippets_from(visible, r"\b(?:rank|ranking|rankings)\b|排行|排名", limit=SNIPPET_LIMIT)
     rank_extracted = _first_match(raw, [
         r'"(?:rank|ranking|position)"\s*:\s*"?([^",}]{1,24})',
     ])
@@ -301,8 +387,23 @@ def extract_fields(html_text):
         extracted["rankValue"] = _norm(rank_extracted.group(1))
     evidence["rank"] = rank_ev
 
-    category_ev = _snippets_from(raw, r'"?category"?\s*:\s*"?([^",}]{1,40})', limit=2)
-    evidence["category"] = category_ev
+    structured = extract_ds0(raw)
+    if structured:
+        if structured.get("ratingDisplay") is not None:
+            extracted["ratingValue"] = "{:.1f}".format(structured["ratingDisplay"])
+        if structured.get("ratingCount") is not None:
+            extracted["ratingCount"] = str(int(structured["ratingCount"]))
+        if structured.get("users") is not None:
+            extracted["usersCount"] = str(int(structured["users"]))
+            extracted.setdefault("usersText", "{} users".format(int(structured["users"])))
+        if structured.get("version"):
+            extracted["version"] = structured["version"]
+        if structured.get("updatedIso"):
+            extracted["updatedText"] = structured["updatedIso"]
+        if structured.get("createdIso"):
+            extracted["publishedText"] = structured["createdIso"]
+        if structured.get("categoryPath"):
+            extracted["categoryPath"] = structured["categoryPath"]
 
     challenge_suspect = bool(re.search(
         r"unusual traffic|not a robot|captcha|automated queries|verify you are human",
@@ -318,10 +419,63 @@ def extract_fields(html_text):
         "jsonLdErrors": json_ld_errors,
         "afInitKeys": af_keys,
         "scriptTags": script_tags,
+        "structured": structured,
         "extracted": extracted,
         "evidence": evidence,
         "visibleTextSample": visible[:500],
     }
+
+
+def build_category_urls(category_path, templates=None):
+    path = str(category_path or "").strip("/")
+    if not path:
+        raise ValueError("category_path 不能为空")
+    tpls = templates if templates else DEFAULT_CATEGORY_URL_TEMPLATES
+    return [t.format(category_path=path) for t in tpls]
+
+
+def probe_category(category_path, sample_id, templates=None, timeout=DEFAULT_TIMEOUT,
+                   max_bytes=DEFAULT_MAX_BYTES, keep_pages=True,
+                   pages_dir="probe-out/pages"):
+    """抓取分类页，记录样本 ID 是否出现及出现顺序（仅作为排名信号的初步证据）。"""
+    out = {
+        "categoryPath": category_path, "ok": False, "url": None, "status": None,
+        "finalUrl": None, "elapsedMs": None, "htmlBytes": None, "savedPage": None,
+        "error": None, "uniqueIdCount": 0, "sampleIdOccurrences": 0,
+        "samplePosition": None, "firstIds": [],
+    }
+    try:
+        urls = build_category_urls(category_path, templates)
+    except ValueError as exc:
+        out["error"] = str(exc)
+        return out
+    errors = []
+    for url in urls:
+        out["url"] = url
+        info, body = fetch_page(url, timeout=timeout, max_bytes=max_bytes)
+        out.update(status=info["status"], finalUrl=info["finalUrl"],
+                   elapsedMs=info["elapsedMs"], htmlBytes=info["htmlBytes"])
+        if info["ok"]:
+            html_text = body.decode("utf-8", errors="replace")
+            ids = extract_listing_ids(html_text)
+            out.update(
+                ok=True, error=None,
+                uniqueIdCount=len(ids),
+                sampleIdOccurrences=html_text.count(sample_id),
+                samplePosition=(ids.index(sample_id) + 1) if sample_id in ids else None,
+                firstIds=ids[:10],
+            )
+            if keep_pages and pages_dir:
+                os.makedirs(pages_dir, exist_ok=True)
+                safe = re.sub(r"[^A-Za-z0-9._-]+", "-", category_path.strip("/")) or "category"
+                saved = os.path.join(pages_dir, "category-{}.html".format(safe))
+                with open(saved, "wb") as f:
+                    f.write(body)
+                out["savedPage"] = saved
+            return out
+        errors.append("{} -> {}".format(url, info["error"]))
+    out["error"] = "分类页抓取失败：{}".format("; ".join(errors))
+    return out
 
 
 def runner_env():
@@ -336,12 +490,13 @@ def runner_env():
 
 def probe_webstore_details(chrome_ids, templates=None, timeout=DEFAULT_TIMEOUT,
                            max_bytes=DEFAULT_MAX_BYTES, keep_pages=True,
-                           pages_dir="probe-out/pages"):
+                           pages_dir="probe-out/pages", probe_categories=True,
+                           category_templates=None):
     results = []
     for cid in chrome_ids:
         item = {
             "chromeId": cid, "ok": False, "usedUrl": None,
-            "attempts": [], "page": None, "fields": None,
+            "attempts": [], "page": None, "fields": None, "category": None,
         }
         try:
             urls = build_detail_urls(cid, templates)
@@ -374,11 +529,19 @@ def probe_webstore_details(chrome_ids, templates=None, timeout=DEFAULT_TIMEOUT,
         if not item["ok"]:
             item["error"] = "全部候选 URL 抓取失败：{}".format(
                 "; ".join("{} -> {}".format(a["url"], a["error"]) for a in item["attempts"]))
+        elif probe_categories:
+            structured = (item["fields"] or {}).get("structured") or {}
+            cat_path = structured.get("categoryPath")
+            if cat_path:
+                item["category"] = probe_category(
+                    cat_path, cid, templates=category_templates, timeout=timeout,
+                    max_bytes=max_bytes, keep_pages=keep_pages, pages_dir=pages_dir,
+                )
         results.append(item)
 
     fields_present = {}
-    for key in ("ratingValue", "ratingCount", "ratingText", "usersText", "version",
-                "updatedText", "publishedText", "rankValue"):
+    for key in ("ratingValue", "ratingCount", "ratingText", "usersText", "usersCount",
+                "version", "updatedText", "publishedText", "categoryPath", "rankValue"):
         fields_present[key] = sum(
             1 for r in results
             if (r.get("fields") or {}).get("extracted", {}).get(key) is not None
@@ -393,8 +556,15 @@ def probe_webstore_details(chrome_ids, templates=None, timeout=DEFAULT_TIMEOUT,
         "afInitFound": sum(
             1 for r in results if (r.get("fields") or {}).get("afInitKeys")
         ),
+        "structuredFound": sum(
+            1 for r in results if (r.get("fields") or {}).get("structured")
+        ),
         "challengeSuspect": sum(
             1 for r in results if (r.get("fields") or {}).get("challengeSuspect")
+        ),
+        "categoryProbed": sum(1 for r in results if r.get("category")),
+        "categoryFoundSample": sum(
+            1 for r in results if (r.get("category") or {}).get("samplePosition") is not None
         ),
         "fieldsPresent": fields_present,
     }
@@ -403,9 +573,11 @@ def probe_webstore_details(chrome_ids, templates=None, timeout=DEFAULT_TIMEOUT,
         "runner": runner_env(),
         "inputs": {
             "urlTemplates": templates or DEFAULT_URL_TEMPLATES,
+            "categoryUrlTemplates": category_templates or DEFAULT_CATEGORY_URL_TEMPLATES,
             "timeoutSec": timeout,
             "maxBytes": max_bytes,
             "keepPages": keep_pages,
+            "probeCategories": probe_categories,
         },
         "results": results,
         "summary": summary,
@@ -416,33 +588,35 @@ def summary_markdown(report):
     lines = [
         "## Chrome Web Store 详情页探针结果",
         "",
-        "| chromeId | ok | status | finalUrl | htmlBytes | elapsed | rating | ratingCount | users | version | updated | rankSignals |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| chromeId | ok | status | htmlBytes | elapsed | rating | ratingCount | users | version | updated | category | categoryPos |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in report["results"]:
         page = r.get("page") or {}
         fields = r.get("fields") or {}
         ext = fields.get("extracted") or {}
-        ev = fields.get("evidence") or {}
+        cat = r.get("category") or {}
         lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
             r["chromeId"],
             "yes" if r.get("ok") else "no",
             page.get("status", "-"),
-            (page.get("finalUrl") or "-")[:70],
             page.get("htmlBytes", "-"),
             "-" if page.get("elapsedMs") is None else "{:.0f}ms".format(page["elapsedMs"]),
             ext.get("ratingValue") or ext.get("ratingText") or "-",
             ext.get("ratingCount") or "-",
-            ext.get("usersText") or "-",
+            ext.get("usersCount") or ext.get("usersText") or "-",
             ext.get("version") or "-",
             ext.get("updatedText") or "-",
-            len(ev.get("rank") or []),
+            ext.get("categoryPath") or "-",
+            "-" if cat.get("samplePosition") is None else "{} / {}".format(
+                cat.get("samplePosition"), cat.get("uniqueIdCount")),
         ))
     s = report["summary"]
     lines.extend([
         "",
         "summary: attempted={attempted} ok={ok} failed={failed} jsonLd={jsonLdFound} "
-        "afInit={afInitFound} challenge={challengeSuspect}".format(**s),
+        "afInit={afInitFound} structured={structuredFound} challenge={challengeSuspect} "
+        "categoryProbed={categoryProbed} categoryFoundSample={categoryFoundSample}".format(**s),
         "fieldsPresent: {}".format(json.dumps(s["fieldsPresent"], ensure_ascii=False)),
     ])
     return "\n".join(lines) + "\n"
@@ -453,6 +627,9 @@ def main(argv=None):
     ap.add_argument("--chrome-id", action="append", default=[], help="可重复；为空时用内置样本")
     ap.add_argument("--url-template", action="append", default=[],
                     help="详情页 URL 模板（含 {chrome_id}），可重复；默认内置新旧站两个模板")
+    ap.add_argument("--category-template", action="append", default=[],
+                    help="分类页 URL 模板（含 {category_path}），可重复；默认内置新站模板")
+    ap.add_argument("--no-category", action="store_true", help="不抓取分类页")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     ap.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
     ap.add_argument("--out", default="probe-out/webstore-detail-result.json")
@@ -464,10 +641,12 @@ def main(argv=None):
 
     chrome_ids = [c.strip() for c in args.chrome_id if c.strip()] or list(DEFAULT_CHROME_IDS)
     templates = [t.strip() for t in args.url_template if t.strip()] or None
+    category_templates = [t.strip() for t in args.category_template if t.strip()] or None
     report = probe_webstore_details(
         chrome_ids, templates=templates, timeout=args.timeout,
         max_bytes=args.max_bytes, keep_pages=not args.no_keep_pages,
-        pages_dir=args.pages_dir,
+        pages_dir=args.pages_dir, probe_categories=not args.no_category,
+        category_templates=category_templates,
     )
     out_path = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)

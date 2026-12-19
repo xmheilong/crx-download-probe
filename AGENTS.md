@@ -14,7 +14,7 @@
 
 ## 验证命令
 
-- `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py`，退出码必须 0（本地 HTTP 假服务，共 30 用例，不联网）。
+- `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py`，退出码必须 0（本地 HTTP 假服务，共 36 用例，不联网）。
 - 真实网络验证**只允许**在 GitHub Actions 上经 `workflow_dispatch` 触发 `.github/workflows/crx-stream-probe.yml` 或 `.github/workflows/webstore-detail-probe.yml`；**禁止**在本机绕过 Runner 直接访问 Google。
 - 实测结果**必须**回填到 `docs/plans/2026-12-19-crx-stream-probe-impl.md` 或 `docs/plans/2026-12-19-webstore-detail-probe-impl.md`。
 

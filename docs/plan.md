@@ -18,8 +18,8 @@
 | 本地单测 A | `test_probe_crx_stream.py`：本地 HTTP 假服务 13 用例，全绿 | 【已落地 2026-12-19】 |
 | Actions workflow A | `.github/workflows/crx-stream-probe.yml`：`workflow_dispatch` 手触发，上传结果 artifact | 【已落地+已实测 2026-12-19】 |
 | Actions 实跑结论 A | 4 条可用样本全部 `status=200`、`Cr24` 正确、字节数一致；最大 17.06MB 耗时 291.4ms（55.83MB/s）；原 49.58MB 样本 `elcadehh...` 返回 204 不可用 | 【已落地 2026-12-19】 |
-| 探针脚本 B | `probe_webstore_detail.py`：详情页抓取 + 原始 HTML 落盘 + JSON-LD/meta/内联数据/可见文本候选提取 | 【已落地 2026-12-19】 |
-| 本地单测 B | `test_probe_webstore_detail.py`：本地 HTTP 假服务 17 用例，全绿 | 【已落地 2026-12-19】 |
+| 探针脚本 B | `probe_webstore_detail.py`：详情页抓取 + 原始 HTML 落盘 + `ds:0` 结构化提取 + 分类页位置探测 | 【已落地 2026-12-19】 |
+| 本地单测 B | `test_probe_webstore_detail.py`：本地 HTTP 假服务 23 用例，全绿 | 【已落地 2026-12-19】 |
 | Actions workflow B | `.github/workflows/webstore-detail-probe.yml`：`workflow_dispatch` 手触发，上传 JSON + 原始页面 artifact | 【已落地 2026-12-19（待实测）】 |
 
 ## 3. 实施路线
@@ -31,7 +31,7 @@
 
 ## 4. 验收标准
 
-- 本地 `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py` 退出码 0（30 tests OK，已通过）。
+- 本地 `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py` 退出码 0（36 tests OK，已通过）。
 - Actions 实跑探针 A 产出 `probe-out/probe-result.json`，可用样本 `resolve.ok=true`、`download.ok=true`、`complete=true`、`crxMagic=true`，字节数与 `Content-Length` 一致（已通过：1.72MB / 0.70MB / 13.59MB / 17.06MB 四条）。
 - Actions 实跑探针 B 产出 `probe-out/webstore-detail-result.json` 与 `probe-out/pages/*.html`，记录 HTTP 状态、最终 URL、耗时、字节数、提取到的候选字段与原文证据；失败项如实记录。
 - 实测结果写入对应 `docs/plans/2026-12-19-crx-stream-probe-impl.md` 与 `docs/plans/2026-12-19-webstore-detail-probe-impl.md`。

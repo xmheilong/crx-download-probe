@@ -2,7 +2,7 @@
 
 - [x] 设计落盘（design）
 - [x] 探针脚本 `probe_webstore_detail.py`
-- [x] 本地单测 17 用例通过（合计 30 用例）
+- [x] 本地单测 23 用例通过（合计 36 用例）
 - [x] GitHub Actions workflow `webstore-detail-probe.yml`
 - [x] 子项目文档（AGENTS / README / docs/plan）与契约登记
 - [ ] 推送并 `workflow_dispatch` 实跑，取回 artifact 核对

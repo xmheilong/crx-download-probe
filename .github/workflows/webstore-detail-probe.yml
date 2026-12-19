@@ -17,7 +17,11 @@ on:
         type: string
         default: '30'
       keep_pages:
-        description: '是否把原始详情页 HTML 一并上传为 artifact'
+        description: '是否把原始详情页 / 分类页 HTML 一并上传为 artifact'
+        type: boolean
+        default: true
+      probe_category:
+        description: '是否按详情页分类顺带抓取分类页探测样本出现位置（排名信号初探）'
         type: boolean
         default: true
 
@@ -47,6 +51,7 @@ jobs:
           CHROME_IDS: ${{ inputs.chrome_ids }}
           TIMEOUT_SEC: ${{ inputs.timeout_sec }}
           KEEP_PAGES: ${{ inputs.keep_pages }}
+          PROBE_CATEGORY: ${{ inputs.probe_category }}
         run: |
           set -euo pipefail
           ARGS=()
@@ -59,6 +64,9 @@ jobs:
           EXTRA=()
           if [ "${KEEP_PAGES}" != "true" ]; then
             EXTRA+=(--no-keep-pages)
+          fi
+          if [ "${PROBE_CATEGORY}" != "true" ]; then
+            EXTRA+=(--no-category)
           fi
           python3 probe_webstore_detail.py "${ARGS[@]}" \
             --timeout "$TIMEOUT_SEC" \

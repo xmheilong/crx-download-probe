@@ -15,7 +15,8 @@
 
 1. 按 `chromeId` 抓取 Chrome Web Store 详情页 HTML（`chromewebstore.google.com/detail/<id>`，失败时回退 `chrome.google.com/webstore/detail/<id>`）；
 2. 记录状态、最终 URL、重定向链、耗时、字节数、疑似验证码页，落盘原始 HTML；
-3. 从 JSON-LD / meta / `AF_initDataCallback` / 内联数据 / 可见文本中提取评分、评分人数、用户数、版本、更新时间、发布时间、排名信号等候选字段与证据片段（先验证页面可抓、字段是否存在，不当作生产解析器）。
+3. 解析页面内联 `AF_initDataCallback(ds:0)` 结构化数组（评分原始值、评分人数、用户数、版本、更新时间/发布时间时间戳、大小、语言、分类、发布者），并保留 JSON-LD / meta / 可见文本正则候选与证据片段；
+4. 按详情页分类顺带抓取分类页，记录样本 ID 是否出现及出现位置（排名信号初探），同样落盘 HTML。
 
 ## 目录结构
 
@@ -26,7 +27,7 @@ crx-download-probe/
 ├── probe_crx_stream.py                # 探针 A：CRX 流式下载（Python 标准库，无第三方依赖）
 ├── test_probe_crx_stream.py           # 探针 A 本地单测（13 用例）
 ├── probe_webstore_detail.py           # 探针 B：Chrome Web Store 详情页抓取与候选提取
-├── test_probe_webstore_detail.py      # 探针 B 本地单测（17 用例）
+├── test_probe_webstore_detail.py      # 探针 B 本地单测（23 用例）
 ├── .github/workflows/
 │   ├── crx-stream-probe.yml           # 探针 A：GitHub Actions 手触发
 │   └── webstore-detail-probe.yml      # 探针 B：GitHub Actions 手触发
@@ -50,7 +51,8 @@ crx-download-probe/
 
 - `chrome_ids`：逗号分隔的 Chrome 扩展 ID，默认 `dhdgffkkebhmkfjojejmpbldmpobfkfo`（篡改猴）、`cjpalhdlnbpafiamejdnhcphjbkeiagm`（uBlock Origin）、`bpoadfkcbjbfhfodiogcnhhhpibjhbnh`。
 - `timeout_sec`：单页抓取超时（秒），默认 `30`。
-- `keep_pages`：是否把原始详情页 HTML 一并上传为 artifact，默认 `true`。
+- `keep_pages`：是否把原始详情页 / 分类页 HTML 一并上传为 artifact，默认 `true`。
+- `probe_category`：是否按详情页分类抓取分类页并记录样本出现位置（排名信号初探），默认 `true`。
 
 ## 产物
 
@@ -63,7 +65,7 @@ crx-download-probe/
 **探针 B**：
 
 - `probe-out/webstore-detail-result.json`：每次探针的结构化结果（schema 见 `shared/crx-download-probe/data_contract.md`）。
-- 若开启 `keep_pages`：`probe-out/pages/<chromeId>.html` 原始详情页 HTML。
+- 若开启 `keep_pages`：`probe-out/pages/<chromeId>.html` 原始详情页 HTML 与 `probe-out/pages/category-<分类>.html` 分类页 HTML。
 - Actions 运行时同步写入 `$GITHUB_STEP_SUMMARY` 的 Markdown 摘要表。
 
 ## 实测结论（2026-12-19）
