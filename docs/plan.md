@@ -19,19 +19,20 @@
 | Actions workflow A | `.github/workflows/crx-stream-probe.yml`：`workflow_dispatch` 手触发，上传结果 artifact | 【已落地+已实测 2026-12-19】 |
 | Actions 实跑结论 A | 4 条可用样本全部 `status=200`、`Cr24` 正确、字节数一致；最大 17.06MB 耗时 291.4ms（55.83MB/s）；原 49.58MB 样本 `elcadehh...` 返回 204 不可用 | 【已落地 2026-12-19】 |
 | 探针脚本 B | `probe_webstore_detail.py`：详情页抓取 + 原始 HTML 落盘 + `ds:0` 结构化提取 + 分类页位置探测 | 【已落地 2026-12-19】 |
-| 本地单测 B | `test_probe_webstore_detail.py`：本地 HTTP 假服务 23 用例，全绿 | 【已落地 2026-12-19】 |
-| Actions workflow B | `.github/workflows/webstore-detail-probe.yml`：`workflow_dispatch` 手触发，上传 JSON + 原始页面 artifact | 【已落地 2026-12-19（待实测）】 |
+| 本地单测 B | `test_probe_webstore_detail.py`：本地 HTTP 假服务 24 用例，全绿 | 【已落地 2026-12-19】 |
+| Actions workflow B | `.github/workflows/webstore-detail-probe.yml`：`workflow_dispatch` 手触发，上传 JSON + 原始页面 artifact | 【已落地+已实测 2026-12-19】 |
+| Actions 实跑结论 B | 详情页 3/3 HTTP 200 无验证页；2 个有效样本 `ds:0` 结构化字段齐全（评分/评分人数/用户数/版本/更新时间/分类等）；详情页无排名字段；分类页首屏 32 条，沉浸式翻译在默认排序第 8 位（非官方排名） | 【已落地 2026-12-19】 |
 
 ## 3. 实施路线
 
 1. 本地实现 + 13 单测通过（已完成）。
 2. 建独立 GitHub 仓库并推送，`workflow_dispatch` 实跑默认两个样本（已完成，run `50494132038`）。
 3. 核对探针结果（可达性、字节数、`Cr24`、耗时、速率、失败项），回填实施记录，决定是否将「Actions 回源取 CRX」纳入后续设计（已完成核对，结论成立；生产接入另行立项）。
-4. 新增探针 B（Chrome Web Store 详情页）：本地 17 单测通过；推送后在 Actions `workflow_dispatch` 实跑，核对是否可达、页面含哪些字段（评分 / 用户数 / 版本 / 更新时间 / 排名信号），再决定是否做精确解析或榜单/排名探针。
+4. 新增探针 B（Chrome Web Store 详情页）：本地 24 单测通过；推送后在 Actions `workflow_dispatch` 实跑（run `50496903279` / `50497685936` / `50498499704`），确认可达、拿到 `ds:0` 结构化字段，分类页位置仅作排序列表位置初探。
 
 ## 4. 验收标准
 
-- 本地 `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py` 退出码 0（36 tests OK，已通过）。
+- 本地 `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py` 退出码 0（37 tests OK，已通过）。
 - Actions 实跑探针 A 产出 `probe-out/probe-result.json`，可用样本 `resolve.ok=true`、`download.ok=true`、`complete=true`、`crxMagic=true`，字节数与 `Content-Length` 一致（已通过：1.72MB / 0.70MB / 13.59MB / 17.06MB 四条）。
 - Actions 实跑探针 B 产出 `probe-out/webstore-detail-result.json` 与 `probe-out/pages/*.html`，记录 HTTP 状态、最终 URL、耗时、字节数、提取到的候选字段与原文证据；失败项如实记录。
 - 实测结果写入对应 `docs/plans/2026-12-19-crx-stream-probe-impl.md` 与 `docs/plans/2026-12-19-webstore-detail-probe-impl.md`。

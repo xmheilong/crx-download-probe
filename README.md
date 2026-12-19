@@ -27,7 +27,7 @@ crx-download-probe/
 ├── probe_crx_stream.py                # 探针 A：CRX 流式下载（Python 标准库，无第三方依赖）
 ├── test_probe_crx_stream.py           # 探针 A 本地单测（13 用例）
 ├── probe_webstore_detail.py           # 探针 B：Chrome Web Store 详情页抓取与候选提取
-├── test_probe_webstore_detail.py      # 探针 B 本地单测（23 用例）
+├── test_probe_webstore_detail.py      # 探针 B 本地单测（24 用例）
 ├── .github/workflows/
 │   ├── crx-stream-probe.yml           # 探针 A：GitHub Actions 手触发
 │   └── webstore-detail-probe.yml      # 探针 B：GitHub Actions 手触发
@@ -70,10 +70,18 @@ crx-download-probe/
 
 ## 实测结论（2026-12-19）
 
+**探针 A · CRX 流式下载**：
+
 - Run `50494132038`：篡改猴（1,718,930 bytes）流式下载成功：`61.3ms`、`26.73MB/s`、`Cr24` 正确、字节数一致；原 49.58MB 样本 `elcadehh...` 解析返回 204。
 - Run `50494252087`：17.06MB 样本成功（`291.4ms`、`55.83MB/s`）、13.59MB 成功（`270.2ms`、`47.98MB/s`）、0.70MB 成功；`elcadehh...` 仍为 204。
 - Run `50494340518`：`elcadehh...` 在 `prodversion=140.0.0.0` 下仍返回 204。
 - 结论：GitHub Actions Runner 直接流式下载 CRX 本体成立；详录见 `docs/plans/2026-12-19-crx-stream-probe-impl.md`。
+
+**探针 B · Chrome Web Store 详情页**：
+
+- Run `50498499704`：3/3 详情页 HTTP 200、无验证页；篡改猴与沉浸式翻译从内联 `ds:0` 取到评分、评分人数、用户数、版本、更新时间、发布时间、大小、语言、分类、发布者；uBlock Origin 样本当前为空页面（`noindex`）。
+- 详情页没有排名字段；分类页首屏 32 条、默认「Most relevant」排序，沉浸式翻译位于第 8 位，篡改猴未出现在首屏；该位置不是官方排名。
+- 结论：Runner 抓取详情页并提取评分/更新信息成立；排名需另定口径；详录见 `docs/plans/2026-12-19-webstore-detail-probe-impl.md`。
 
 ## 怎么跑
 
