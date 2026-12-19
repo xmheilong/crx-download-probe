@@ -267,6 +267,16 @@ class ExtractTest(unittest.TestCase):
         ids = P.extract_listing_ids(LISTING_HTML)
         self.assertEqual(ids, [LISTING_OTHER_ID, DS0_ID])
 
+    def test_extract_listing_ids_prefers_data_item_id(self):
+        html = (
+            "<div>noise " + DS0_ID + "</div>"
+            "<div data-item-id='" + LISTING_OTHER_ID + "'></div>"
+            "<div data-item-id='" + DS0_ID + "'></div>"
+            "<div data-item-id='" + LISTING_OTHER_ID + "'></div>"
+        )
+        ids = P.extract_listing_ids(html)
+        self.assertEqual(ids, [LISTING_OTHER_ID, DS0_ID])
+
 
 class ProbeTest(_ServerMixin, unittest.TestCase):
     def test_probe_ok_and_pages_saved(self):
@@ -338,7 +348,7 @@ class ProbeTest(_ServerMixin, unittest.TestCase):
         report = P.probe_webstore_details(
             [DS0_ID], templates=self.templates, timeout=10,
             category_templates=[self.base_url + "/category/{category_path}"],
-            probe_categories=False,
+            probe_categories=False, keep_pages=False,
         )
         self.assertIsNone(report["results"][0]["category"])
         self.assertEqual(report["summary"]["categoryProbed"], 0)

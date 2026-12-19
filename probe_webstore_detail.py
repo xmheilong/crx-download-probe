@@ -292,9 +292,12 @@ def extract_ds0(html_text):
 
 
 def extract_listing_ids(html_text):
-    """按出现顺序提取页面中形如 Chrome 扩展 ID 的 32 位 a-p 字符串（去重）。"""
+    """按出现顺序提取列表卡片上的 Chrome 扩展 ID（优先 data-item-id，去重；兜底扫描 32 位 a-p 串）。"""
+    ids = re.findall(r'data-item-id=["\']([a-p]{32})["\']', html_text or "")
+    if not ids:
+        ids = re.findall(r"\b[a-p]{32}\b", html_text or "")
     seen, ordered = set(), []
-    for cid in re.findall(r"\b[a-p]{32}\b", html_text or ""):
+    for cid in ids:
         if cid not in seen:
             seen.add(cid)
             ordered.append(cid)
