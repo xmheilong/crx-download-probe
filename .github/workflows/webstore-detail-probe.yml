@@ -1,0 +1,79 @@
+name: Chrome Web Store 详情页探针（海外 Runner）
+
+# 一次性探针：验证 GitHub Actions Runner 能否抓取 Chrome Web Store 插件详情页，
+# 并从 HTML 中提取评分 / 用户数 / 版本 / 更新时间 / 排名信号等字段。
+# 产物：probe-out/webstore-detail-result.json + probe-out/pages/<chromeId>.html。
+# 不接入生产链路、不写任何 secret。
+
+on:
+  workflow_dispatch:
+    inputs:
+      chrome_ids:
+        description: 'Chrome 扩展 ID（逗号分隔）'
+        type: string
+        default: 'dhdgffkkebhmkfjojejmpbldmpobfkfo,cjpalhdlnbpafiamejdnhcphjbkeiagm,bpoadfkcbjbfhfodiogcnhhhpibjhbnh'
+      timeout_sec:
+        description: '单页抓取超时（秒）'
+        type: string
+        default: '30'
+      keep_pages:
+        description: '是否把原始详情页 HTML 一并上传为 artifact'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 本地逻辑自检
+        run: |
+          python3 -m unittest -v test_probe_webstore_detail.py
+          python3 -m unittest -v test_probe_crx_stream.py
+
+      - name: 运行 Chrome Web Store 详情页探针
+        env:
+          CHROME_IDS: ${{ inputs.chrome_ids }}
+          TIMEOUT_SEC: ${{ inputs.timeout_sec }}
+          KEEP_PAGES: ${{ inputs.keep_pages }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          IFS=',' read -ra IDS <<< "${CHROME_IDS// /}"
+          for cid in "${IDS[@]}"; do
+            if [ -n "$cid" ]; then
+              ARGS+=(--chrome-id "$cid")
+            fi
+          done
+          EXTRA=()
+          if [ "${KEEP_PAGES}" != "true" ]; then
+            EXTRA+=(--no-keep-pages)
+          fi
+          python3 probe_webstore_detail.py "${ARGS[@]}" \
+            --timeout "$TIMEOUT_SEC" \
+            --out probe-out/webstore-detail-result.json \
+            --pages-dir probe-out/pages \
+            --summary-markdown "$GITHUB_STEP_SUMMARY" \
+            "${EXTRA[@]}"
+
+      - name: 上传探针结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webstore-detail-probe-result
+          path: |
+            probe-out/webstore-detail-result.json
+            probe-out/pages/*.html
+          if-no-files-found: error
+          retention-days: 14

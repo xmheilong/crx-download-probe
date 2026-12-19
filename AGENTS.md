@@ -1,12 +1,12 @@
-# AGENTS.md · crx-download-probe（GitHub Actions CRX 流式下载探针）
+# AGENTS.md · crx-download-probe（GitHub Actions 探针工程）
 
 > 工程级约定，从根 [AGENTS.md](../AGENTS.md) 派生，与 `margin-broadcast`、`web-tool` 平级且互不依赖。
 > 事实见 [README.md](README.md)，契约见 [../shared/crx-download-probe/data_contract.md](../shared/crx-download-probe/data_contract.md)，公共契约见 [../shared/common_contract.md](../shared/common_contract.md)。
 
 ## 本工程强制约定
 
-1. **只允许**做一次性探针实验：验证 GitHub Actions Runner 能否解析并流式下载 CRX 本体；**禁止**接入生产下载队列、网盘分发或定时调度。
-2. **必须**把每次探针结果（含失败项）如实写入 `probe-out/probe-result.json`，schema 以 `shared/crx-download-probe/data_contract.md` 为准。
+1. **只允许**做一次性探针实验，当前包含两项：验证 GitHub Actions Runner 能否解析并流式下载 CRX 本体（`probe_crx_stream.py`）；验证 Runner 能否抓取 Chrome Web Store 详情页并提取评分 / 用户数 / 版本 / 更新时间 / 排名信号（`probe_webstore_detail.py`）。**禁止**接入生产下载队列、网盘分发或定时调度。
+2. **必须**把每次探针结果（含失败项）如实写入 `probe-out/probe-result.json`（CRX 流式下载）或 `probe-out/webstore-detail-result.json`（商店详情页），schema 以 `shared/crx-download-probe/data_contract.md` 为准。
 3. **禁止**在脚本或 workflow 中写入任何 token / secret；workflow 仅使用内置 `GITHUB_*` 环境变量与 `permissions: contents: read`。
 4. **只允许**写本工程目录 `crx-download-probe/` 与 `shared/crx-download-probe/`；其他工程目录只读、禁写。
 5. **必须**遵守 `shared/common_contract.md` §2 的共用运行约定，本文件不复写细则、不得自行另定。
@@ -14,15 +14,15 @@
 
 ## 验证命令
 
-- `python3 -m unittest -v test_probe_crx_stream.py`，退出码必须 0（本地 HTTP 假服务，13 用例，不联网）。
-- 真实网络验证**只允许**在 GitHub Actions 上经 `workflow_dispatch` 触发 `.github/workflows/crx-stream-probe.yml`；**禁止**在本机绕过 Runner 直接访问 Google。
-- 实测结果**必须**回填到 `docs/plans/2026-12-19-crx-stream-probe-impl.md`。
+- `python3 -m unittest -v test_probe_crx_stream.py test_probe_webstore_detail.py`，退出码必须 0（本地 HTTP 假服务，共 30 用例，不联网）。
+- 真实网络验证**只允许**在 GitHub Actions 上经 `workflow_dispatch` 触发 `.github/workflows/crx-stream-probe.yml` 或 `.github/workflows/webstore-detail-probe.yml`；**禁止**在本机绕过 Runner 直接访问 Google。
+- 实测结果**必须**回填到 `docs/plans/2026-12-19-crx-stream-probe-impl.md` 或 `docs/plans/2026-12-19-webstore-detail-probe-impl.md`。
 
 ## 事实源与文档
 
 - 本工程契约：[../shared/crx-download-probe/data_contract.md](../shared/crx-download-probe/data_contract.md)。
 - 公共契约：[../shared/common_contract.md](../shared/common_contract.md)（共用运行约定见 §2）。
-- 详设：[README.md](README.md)、[docs/plan.md](docs/plan.md)、`docs/plans/2026-12-19-crx-stream-probe-*`。
+- 详设：[README.md](README.md)、[docs/plan.md](docs/plan.md)、`docs/plans/2026-12-19-crx-stream-probe-*`、`docs/plans/2026-12-19-webstore-detail-probe-*`。
 - 本工程 `docs/` 下文档由本 `AGENTS.md` + `README.md` 派生，不是独立事实源。
 
 ## 开发方式
