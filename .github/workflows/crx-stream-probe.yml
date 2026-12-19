@@ -1,0 +1,83 @@
+name: CRX 流式下载探针（海外 Runner）
+
+# 一次性探针：验证 GitHub Actions Runner 能否解析并流式下载 CRX 文件本体。
+# 流程：chromeId → 302 Location → 对最终直链流式 GET（逐块 sha256 / 可选落盘）
+# 产物：probe-out/probe-result.json（schema 见 shared/crx-download-probe/data_contract.md）。
+# 不接入生产链路、不下载队列、不写任何 secret。
+
+on:
+  workflow_dispatch:
+    inputs:
+      chrome_ids:
+        description: 'Chrome 扩展 ID（逗号分隔）'
+        type: string
+        default: 'dhdgffkkebhmkfjojejmpbldmpobfkfo,elcadehhbookepeigdlebkccehjnfphd'
+      prodversion:
+        description: 'Chrome 版本号'
+        type: string
+        default: '131.0.0.0'
+      timeout_sec:
+        description: '单条下载总耗时上限（秒）'
+        type: string
+        default: '300'
+      keep_bodies:
+        description: '是否把 CRX 本体一并上传为 artifact'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 本地逻辑自检
+        run: python3 -m unittest -v test_probe_crx_stream.py
+
+      - name: 运行 CRX 流式下载探针
+        env:
+          CHROME_IDS: ${{ inputs.chrome_ids }}
+          PRODVERSION: ${{ inputs.prodversion }}
+          TIMEOUT_SEC: ${{ inputs.timeout_sec }}
+          KEEP_BODIES: ${{ inputs.keep_bodies }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          IFS=',' read -ra IDS <<< "${CHROME_IDS// /}"
+          for cid in "${IDS[@]}"; do
+            if [ -n "$cid" ]; then
+              ARGS+=(--chrome-id "$cid")
+            fi
+          done
+          EXTRA=()
+          if [ "${KEEP_BODIES}" = "true" ]; then
+            EXTRA+=(--keep-body)
+          fi
+          python3 probe_crx_stream.py "${ARGS[@]}" \
+            --prodversion "$PRODVERSION" \
+            --max-seconds "$TIMEOUT_SEC" \
+            --out probe-out/probe-result.json \
+            --body-dir probe-out/bodies \
+            --summary-markdown "$GITHUB_STEP_SUMMARY" \
+            "${EXTRA[@]}"
+
+      - name: 上传探针结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crx-stream-probe-result
+          path: |
+            probe-out/probe-result.json
+            probe-out/bodies/*.crx
+          if-no-files-found: error
+          retention-days: 14
