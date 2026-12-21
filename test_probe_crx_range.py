@@ -62,14 +62,20 @@ class _Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    def _serve_range(self, honor_range=True):
+    def _serve_range(self, honor_range=True, reject_open=False):
         body = SAMPLE_BODY
         total = len(body)
         range_header = self.headers.get("Range")
         if honor_range and range_header:
+            spec = range_header.split("=", 1)[1].strip() if "=" in range_header else ""
+            if reject_open and (spec.endswith("-") or spec.startswith("-")):
+                self._send(500, b"internal error", content_type="text/plain")
+                return
             parsed = _parse_range(range_header, total)
             if parsed is None:
-                self._send(416, b"", content_type="text/plain", headers={
+                code = 500 if reject_open else 416
+                self._send(code, b"" if code == 416 else b"internal error",
+                           content_type="text/plain", headers={
                     "Content-Range": "bytes */{}".format(total),
                     "Accept-Ranges": "bytes",
                 })
@@ -89,9 +95,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         path = urllib.parse.urlparse(self.path).path
-        if path in ("/blob/test.crx", "/blob/norange.crx"):
+        if path in ("/blob/test.crx", "/blob/norange.crx", "/blob/openfail.crx"):
             self._send(200, b"", headers={
-                "Accept-Ranges": "bytes" if path == "/blob/test.crx" else "none",
+                "Accept-Ranges": "bytes" if path != "/blob/norange.crx" else "none",
                 "ETag": '"sample-etag"',
             }, content_length=len(SAMPLE_BODY))
         else:
@@ -109,8 +115,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(204, b"")
         elif path == "/blob/test.crx":
             self._serve_range(honor_range=True)
+        elif path == "/blob/openfail.crx":
+            self._serve_range(honor_range=True, reject_open=True)
         elif path == "/blob/norange.crx":
             self._serve_range(honor_range=False)
+        elif path == "/update-openfail":
+            self._send(302, b"", headers={"Location": base + "/blob/openfail.crx"})
         else:
             self._send(404, b"")
 
@@ -149,6 +159,10 @@ class RangeTest(_ServerMixin, unittest.TestCase):
         self.assertEqual(cap["unsatisfiable"]["status"], 416)
         self.assertEqual(
             cap["unsatisfiable"]["contentRange"], "bytes */{}".format(len(SAMPLE_BODY)))
+        self.assertEqual(cap["openEndedRange"]["status"], 206)
+        self.assertTrue(cap["openEndedRange"]["ok"])
+        self.assertEqual(cap["closedToEnd"]["status"], 206)
+        self.assertTrue(cap["closedToEnd"]["ok"])
 
     def test_range_ignored_by_server(self):
         url = self.base_url + "/blob/norange.crx"
@@ -211,6 +225,31 @@ class RangeTest(_ServerMixin, unittest.TestCase):
         self.assertFalse(rs["freshUrlSame"])
         self.assertTrue(rs["freshResume"]["ok"])
         self.assertEqual(rs["freshResume"]["sha256"], BODY_SHA)
+
+    def test_resume_falls_back_to_closed_range(self):
+        url = self.base_url + "/blob/openfail.crx"
+        rs = R.resume_download(
+            url, len(SAMPLE_BODY), resume_at=500, timeout=10,
+            chrome_id="cid", update_url=self.base_url + "/update-openfail",
+        )
+        self.assertTrue(rs["ok"], rs)
+        self.assertEqual(rs["resumeMethod"], "closedRange")
+        self.assertFalse(rs["openEnded"]["ok"])
+        self.assertEqual(rs["openEnded"]["status"], 500)
+        self.assertTrue(rs["closedRange"]["ok"])
+        self.assertTrue(rs["freshResume"]["ok"])
+        self.assertEqual(rs["freshResume"]["sha256"], BODY_SHA)
+        self.assertEqual(rs["sha256"], BODY_SHA)
+
+    def test_range_capability_open_fails_closed_ok(self):
+        url = self.base_url + "/blob/openfail.crx"
+        cap = R.range_capability(url, len(SAMPLE_BODY), timeout=10)
+        self.assertEqual(cap["singleByte"]["status"], 206)
+        self.assertEqual(cap["openEndedRange"]["status"], 500)
+        self.assertEqual(cap["closedToEnd"]["status"], 206)
+        self.assertEqual(cap["suffixRange"]["status"], 500)
+        self.assertEqual(cap["unsatisfiable"]["status"], 500)
+        self.assertIsNotNone(cap["openEndedRange"]["errorBody"])
 
     def test_probe_and_summary(self):
         report = R.probe(

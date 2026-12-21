@@ -93,7 +93,7 @@ def fetch_range(url, range_header, timeout=30, max_bytes=None):
         "ok": False, "status": None, "bytes": 0, "sha256": None, "crxMagic": False,
         "contentRange": None, "contentLength": None, "acceptRanges": None,
         "contentEncoding": None, "ignoredRange": False, "elapsedMs": None,
-        "body": None, "error": None,
+        "body": None, "error": None, "errorBody": None,
     }
     headers = {"Range": range_header} if range_header else {}
     buf = bytearray()
@@ -101,11 +101,16 @@ def fetch_range(url, range_header, timeout=30, max_bytes=None):
         resp = _open(url, headers=headers, timeout=timeout)
     except urllib.error.HTTPError as exc:
         hdrs = _headers_lower(exc.headers)
+        try:
+            snippet = exc.read(256)
+        except Exception:  # noqa: BLE001
+            snippet = b""
         out.update(
             status=exc.code,
             contentRange=hdrs.get("content-range"),
             contentLength=hdrs.get("content-length"),
             acceptRanges=hdrs.get("accept-ranges"),
+            errorBody=snippet.decode("utf-8", "replace") if snippet else None,
             error="HTTP {} {}".format(exc.code, exc.reason),
             elapsedMs=round((time.perf_counter() - t0) * 1000, 1),
         )
@@ -189,6 +194,16 @@ def range_capability(url, total, timeout=30, sample=1024):
     out["suffixRange"].update(expectedBytes=suffix)
     out["unsatisfiable"] = _strip_body(fetch_range(
         url, "bytes={}-{}".format(total + 100, total + 200), timeout=timeout, max_bytes=16))
+    open_from = max(0, min(mid, total - 1))
+    out["openEndedRange"] = _strip_body(fetch_range(
+        url, "bytes={}-".format(open_from), timeout=timeout, max_bytes=2048 + 1))
+    out["openEndedRange"].update(
+        start=open_from, rangeHeader="bytes={}-".format(open_from))
+    out["closedToEnd"] = _strip_body(fetch_range(
+        url, "bytes={}-{}".format(open_from, total - 1), timeout=timeout, max_bytes=2048 + 1))
+    out["closedToEnd"].update(
+        start=open_from, end=total - 1,
+        rangeHeader="bytes={}-{}".format(open_from, total - 1))
     return out
 
 
@@ -327,16 +342,17 @@ def _read_prefix(url, nbytes, timeout=30):
     return out
 
 
-def _resume_with_url(url, prefix, resume_at, total, timeout=30):
-    """对指定直链发 Range: bytes=resume_at-，拼回前缀并校验。"""
+def _resume_with_url(url, prefix, resume_at, total, timeout=30, range_header=None):
+    """对指定直链发 Range 续传请求，拼回前缀并校验。"""
     t0 = time.perf_counter()
+    header = range_header or "bytes={}-".format(resume_at)
     out = {
-        "ok": False, "status": None, "rangeHeader": "bytes={}-".format(resume_at),
+        "ok": False, "status": None, "rangeHeader": header,
         "contentRange": None, "resumedBytes": 0, "totalBytes": 0, "sha256": None,
         "crxMagic": False, "complete": False, "elapsedMs": None, "error": None,
     }
     expected = total - resume_at
-    res = fetch_range(url, out["rangeHeader"], timeout=timeout, max_bytes=expected + 1)
+    res = fetch_range(url, header, timeout=timeout, max_bytes=expected + 1)
     out["status"] = res.get("status")
     out["contentRange"] = res.get("contentRange")
     out["elapsedMs"] = round((time.perf_counter() - t0) * 1000, 1)
@@ -345,7 +361,8 @@ def _resume_with_url(url, prefix, resume_at, total, timeout=30):
         out["error"] = res["error"]
         return out
     cr = _parse_content_range(res.get("contentRange"))
-    if cr is None or cr[0] != resume_at or (cr[2] is not None and cr[2] != total):
+    if (cr is None or cr[0] != resume_at or cr[1] != total - 1
+            or (cr[2] is not None and cr[2] != total)):
         out["error"] = "续传 Content-Range 不符：{}".format(res.get("contentRange"))
         return out
     if out["resumedBytes"] != expected:
@@ -368,11 +385,12 @@ def _resume_with_url(url, prefix, resume_at, total, timeout=30):
 def resume_download(url, total, resume_at=DEFAULT_RESUME_AT_BYTES, timeout=30,
                     chrome_id=None, prodversion=base.DEFAULT_PRODVERSION,
                     update_url=base.UPDATE_URL):
-    """断点续传：先读前缀后断开，再 Range 续传；并用重新解析的直链再测一次。"""
+    """断点续传：先读前缀后断开，再分别用开区间/闭区间 Range 续传，并用新解析直链复测。"""
     t0 = time.perf_counter()
     resume_at = max(1, min(int(resume_at), max(1, total - 1)))
     out = {
         "ok": False, "resumeAt": resume_at, "prefixStatus": None, "prefixBytes": 0,
+        "resumeMethod": None, "openEnded": None, "closedRange": None,
         "resumedStatus": None, "resumedBytes": 0, "totalBytes": 0, "sha256": None,
         "crxMagic": False, "complete": False, "totalMs": None,
         "freshUrlSame": None, "freshResolveStatus": None, "freshResume": None,
@@ -385,18 +403,38 @@ def resume_download(url, total, resume_at=DEFAULT_RESUME_AT_BYTES, timeout=30,
         out["error"] = "前缀下载失败：{}".format(prefix["error"])
         out["totalMs"] = round((time.perf_counter() - t0) * 1000, 1)
         return out
-    resumed = _resume_with_url(url, prefix["body"], resume_at, total, timeout=timeout)
-    out["resumedStatus"] = resumed["status"]
-    out["resumedBytes"] = resumed["resumedBytes"]
-    out["totalBytes"] = resumed["totalBytes"]
-    out["sha256"] = resumed["sha256"]
-    out["crxMagic"] = resumed["crxMagic"]
-    out["complete"] = resumed["complete"]
-    out["ok"] = resumed["ok"]
-    out["error"] = resumed["error"]
+    headers = {
+        "openEnded": "bytes={}-".format(resume_at),
+        "closedRange": "bytes={}-{}".format(resume_at, total - 1),
+    }
+    chosen = None
+    chosen_key = None
+    last = None
+    detail_keys = ("ok", "rangeHeader", "status", "contentRange", "resumedBytes",
+                   "complete", "sha256", "elapsedMs", "error")
+    for key in ("openEnded", "closedRange"):
+        res = _resume_with_url(url, prefix["body"], resume_at, total, timeout=timeout,
+                               range_header=headers[key])
+        out[key] = {k: res.get(k) for k in detail_keys}
+        last = res
+        if res["ok"] and chosen is None:
+            chosen = res
+            chosen_key = key
+    if chosen is None:
+        chosen = last
+    out["resumeMethod"] = chosen_key
+    out["resumedStatus"] = chosen["status"]
+    out["resumedBytes"] = chosen["resumedBytes"]
+    out["totalBytes"] = chosen["totalBytes"]
+    out["sha256"] = chosen["sha256"]
+    out["crxMagic"] = chosen["crxMagic"]
+    out["complete"] = chosen["complete"]
+    out["ok"] = chosen["ok"]
+    out["error"] = chosen["error"]
     out["resumeDetail"] = {
-        "status": resumed["status"], "contentRange": resumed["contentRange"],
-        "resumedBytes": resumed["resumedBytes"], "elapsedMs": resumed["elapsedMs"],
+        "rangeHeader": chosen["rangeHeader"], "status": chosen["status"],
+        "contentRange": chosen["contentRange"],
+        "resumedBytes": chosen["resumedBytes"], "elapsedMs": chosen["elapsedMs"],
     }
     if chrome_id:
         fresh = base.resolve_chrome_id(chrome_id, prodversion, timeout=timeout,
@@ -405,10 +443,12 @@ def resume_download(url, total, resume_at=DEFAULT_RESUME_AT_BYTES, timeout=30,
         fresh_url = fresh.get("crxUrl")
         out["freshUrlSame"] = bool(fresh_url and fresh_url == url)
         if fresh.get("ok") and fresh_url:
+            fresh_header = headers[chosen_key or "closedRange"]
             fresh_res = _resume_with_url(fresh_url, prefix["body"], resume_at, total,
-                                         timeout=timeout)
+                                         timeout=timeout, range_header=fresh_header)
             out["freshResume"] = {
-                "ok": fresh_res["ok"], "status": fresh_res["status"],
+                "ok": fresh_res["ok"], "rangeHeader": fresh_res["rangeHeader"],
+                "status": fresh_res["status"],
                 "contentRange": fresh_res["contentRange"],
                 "resumedBytes": fresh_res["resumedBytes"],
                 "complete": fresh_res["complete"], "sha256": fresh_res["sha256"],
@@ -519,8 +559,8 @@ def summary_markdown(report):
     lines = [
         "## CRX Range / 多线程 / 断点续传探针结果",
         "",
-        "| chromeId | baseline | singleByte | midRange | suffix | 416 | multiThread(4) | speed | resume | freshUrl |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| chromeId | baseline | singleByte | midRange | openEnded | closedToEnd | suffix | 416 | multiThread(4) | speed | resume(method) | freshUrl |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in report["results"]:
         b = r.get("baseline") or {}
@@ -534,14 +574,15 @@ def summary_markdown(report):
         fresh = rs.get("freshResume") or {}
         speed = mt.get("speedBps")
         lines.append(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
                 r["chromeId"],
                 "ok" if b.get("ok") else "fail",
                 st(rc.get("singleByte")), st(rc.get("midRange")),
+                st(rc.get("openEndedRange")), st(rc.get("closedToEnd")),
                 st(rc.get("suffixRange")), st(rc.get("unsatisfiable")),
                 "ok" if mt.get("ok") else "fail",
                 "-" if not speed else "{:.2f}MB/s".format(speed / 1048576),
-                "ok" if rs.get("ok") else "fail",
+                "{} ({})".format("ok" if rs.get("ok") else "fail", rs.get("resumeMethod") or "-"),
                 "ok" if fresh.get("ok") else "fail",
             )
         )
