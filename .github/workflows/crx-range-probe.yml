@@ -1,0 +1,83 @@
+name: CRX Range / 多线程 / 断点续传探针（海外 Runner）
+
+# 一次性能力探针：验证 CRX 直链是否支持 Range、多线程分段下载与断点续传。
+# 流程：chromeId → 302 直链 → baseline 全量下载 → HEAD/Range 能力 → 多线程分段拼接 → 中断续传 + 新直链续传
+# 产物：probe-out/crx-range-result.json（schema 见 shared/crx-download-probe/data_contract.md）。
+# 不接入生产链路、不写任何 secret。
+
+on:
+  workflow_dispatch:
+    inputs:
+      chrome_ids:
+        description: 'Chrome 扩展 ID（逗号分隔）'
+        type: string
+        default: 'dhdgffkkebhmkfjojejmpbldmpobfkfo,bpoadfkcbjbfhfodiogcnhhhpibjhbnh'
+      prodversion:
+        description: 'Chrome 版本号'
+        type: string
+        default: '131.0.0.0'
+      threads:
+        description: '多线程分段数（默认 4，上限 16）'
+        type: string
+        default: '4'
+      resume_at_bytes:
+        description: '模拟中断的前缀字节数'
+        type: string
+        default: '262144'
+      timeout_sec:
+        description: '单次请求/下载超时（秒）'
+        type: string
+        default: '120'
+
+permissions:
+  contents: read
+
+jobs:
+  probe-range:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 本地逻辑自检
+        run: python3 -m unittest -v test_probe_crx_stream.py test_probe_crx_range.py
+
+      - name: 运行 CRX Range / 多线程 / 断点续传探针
+        env:
+          CHROME_IDS: ${{ inputs.chrome_ids }}
+          PRODVERSION: ${{ inputs.prodversion }}
+          THREADS: ${{ inputs.threads }}
+          RESUME_AT_BYTES: ${{ inputs.resume_at_bytes }}
+          TIMEOUT_SEC: ${{ inputs.timeout_sec }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          IFS=',' read -ra IDS <<< "${CHROME_IDS// /}"
+          for cid in "${IDS[@]}"; do
+            if [ -n "$cid" ]; then
+              ARGS+=(--chrome-id "$cid")
+            fi
+          done
+          python3 probe_crx_range.py "${ARGS[@]}" \
+            --prodversion "$PRODVERSION" \
+            --threads "$THREADS" \
+            --resume-at-bytes "$RESUME_AT_BYTES" \
+            --timeout "$TIMEOUT_SEC" \
+            --max-seconds "$TIMEOUT_SEC" \
+            --out probe-out/crx-range-result.json \
+            --summary-markdown "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传探针结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crx-range-probe-result
+          path: probe-out/crx-range-result.json
+          if-no-files-found: error
+          retention-days: 14
